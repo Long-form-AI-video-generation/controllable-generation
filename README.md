@@ -52,6 +52,7 @@ src/
   mask_models/          SegFormer mask pipeline, training, and evaluation
   control_integration/  Shared preparation, checkpoint loading, and fusion
   pose_models/          Pose record (pose-pilot-v1) validation
+  benchmark/            Benchmark aggregation and acceptance checks
 tests/
   test_onecontrol_inference.py       Depth inference runner
   test_sketch_inference.py           Canny inference runner
@@ -227,6 +228,7 @@ python -m unittest discover -s tests -p 'test_sketch_*.py' -v
 python -m unittest discover -s tests -p 'test_mask_*.py' -v
 python -m unittest discover -s tests -p 'test_pose_*.py' -v
 python -m unittest discover -s tests -p 'test_dwpose_*.py' -v
+python -m unittest discover -s tests -p 'test_benchmark_*.py' -v
 ```
 
 The [pose record pipeline](docs/pose/POSE_RECORD_BUILDER.md) joins the reviewed

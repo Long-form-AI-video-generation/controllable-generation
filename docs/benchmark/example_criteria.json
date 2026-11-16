@@ -1,0 +1,59 @@
+{
+  "schema_version": "benchmark-criteria-v1",
+  "criteria": [
+    {
+      "id": "canny-edge-f1-improves-over-base",
+      "control": "canny",
+      "metric": "edge_f1",
+      "statistic": "delta_ci_low",
+      "op": ">",
+      "threshold": 0.0,
+      "min_videos": 20
+    },
+    {
+      "id": "canny-wins-on-most-videos",
+      "control": "canny",
+      "metric": "edge_f1",
+      "statistic": "win_rate",
+      "op": ">=",
+      "threshold": 0.7,
+      "min_videos": 20
+    },
+    {
+      "id": "mask-macro-iou-improves-over-base",
+      "control": "mask",
+      "metric": "macro_iou",
+      "statistic": "delta_ci_low",
+      "op": ">",
+      "threshold": 0.0,
+      "min_videos": 20
+    },
+    {
+      "id": "mask-boundary-f1-improves-over-base",
+      "control": "mask",
+      "metric": "boundary_f1",
+      "statistic": "delta_mean",
+      "op": ">",
+      "threshold": 0.0,
+      "min_videos": 20
+    },
+    {
+      "id": "canny-repeat-runs-are-stable",
+      "control": "canny",
+      "metric": "edge_f1",
+      "statistic": "seed_std_mean",
+      "op": "<=",
+      "threshold": 0.05,
+      "min_videos": 5
+    },
+    {
+      "id": "canny-runtime-within-budget",
+      "control": "canny",
+      "metric": "runtime_seconds",
+      "statistic": "controlled_mean",
+      "op": "<=",
+      "threshold": 900,
+      "min_videos": 5
+    }
+  ]
+}
