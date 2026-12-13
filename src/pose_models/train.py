@@ -11,6 +11,8 @@ from pathlib import Path
 import re
 import tempfile
 from contextlib import nullcontext
+from datetime import datetime, timezone
+from functools import partial
 
 import torch
 import torch.nn.functional as F
@@ -24,6 +26,25 @@ TRAINING_SCHEMA = "wan-pose-training-v1"
 ORDER_POLICY = "epoch-permutation-v1"
 OBJECTIVE = "linear-flow-matching-v1"
 WEIGHT_DECAY = 0.0
+
+
+def _log_event(device, stage, **details):
+    """Flush stage boundaries even if the process dies during the next allocation."""
+    event = {"time_utc": datetime.now(timezone.utc).isoformat(), "stage": stage, **details}
+    try:
+        for line in Path("/proc/self/status").read_text().splitlines():
+            if line.startswith(("VmRSS:", "VmHWM:")):
+                key = "rss_mib" if line.startswith("VmRSS:") else "peak_rss_mib"
+                event[key] = int(line.split()[1]) / 1024
+    except (OSError, ValueError, IndexError):
+        pass  # Linux process accounting is optional.
+    if device.type == "cuda" and torch.cuda.is_initialized():
+        event.update(
+            gpu_allocated_mib=torch.cuda.memory_allocated(device) / 2**20,
+            gpu_reserved_mib=torch.cuda.memory_reserved(device) / 2**20,
+            peak_gpu_allocated_mib=torch.cuda.max_memory_allocated(device) / 2**20,
+        )
+    print(json.dumps(event), flush=True)
 
 
 def training_step(model, batch, optimizer, *, device, generator=None) -> float:
@@ -143,30 +164,39 @@ def train(
             raise ValueError("resume from the latest checkpoint, or use a new checkpoint directory")
         completed = 0
         if resume_path is not None:
+            _log_event(device, "resume_start", path=str(resume_path))
             completed = _load_training_checkpoint(
                 model, optimizer, generator, resume_path, run_metadata, policy, device,
             )
             if checkpoints and completed != checkpoints[-1][0]:
                 raise ValueError("checkpoint step differs from its filename")
             _prune_step_checkpoints(checkpoints)
+            _log_event(device, "resume_complete", completed_steps=completed)
         batches = iter(loader(completed) if callable(loader) else _cycle_batches(loader))
         losses = []
         for update in range(completed + 1, steps + 1):
+            _log_event(device, "batch_start", update=update)
             try:
                 batch = next(batches)
             except StopIteration as error:
                 raise ValueError("no usable pose batches") from error
+            video_id = batch.get("video_id")
+            if isinstance(video_id, (list, tuple)):
+                video_id = video_id[0] if video_id else None
+            _log_event(device, "update_start", update=update,
+                       video_id=str(video_id) if video_id is not None else None)
             loss = training_step(model, batch, optimizer, device=device, generator=generator)
             losses.append(loss)
+            _log_event(device, "update_complete", step=update, loss=loss)
             if directory is not None and (update % save_every == 0 or update == steps):
                 checkpoint = directory / f"step-{update:08d}.pt"
+                _log_event(device, "checkpoint_start", path=str(checkpoint))
                 _save_training_checkpoint(
                     model, optimizer, generator, checkpoint, update, run_metadata, policy, device,
                 )
                 checkpoints.append((update, checkpoint))
                 _prune_step_checkpoints(checkpoints)
-                print(f"Saved training checkpoint {checkpoint}", flush=True)
-            print(json.dumps({"step": update, "loss": loss}), flush=True)
+                _log_event(device, "checkpoint_saved", path=str(checkpoint))
         return losses
 
 
@@ -404,12 +434,15 @@ def main(argv=None) -> None:
     if args.output.exists() or args.output.is_symlink():
         parser.error(f"output already exists: {args.output}")
     device = torch.device(args.device)
+    log_stage = partial(_log_event, device)
+    log_stage("startup")
     if device.type != "cuda" or not torch.cuda.is_available():
         parser.error("pose training requires one visible CUDA GPU")
     with torch.cuda.device(device):
         if not torch.cuda.is_bf16_supported():
             parser.error("pose training requires CUDA bfloat16 support")
 
+    log_stage("dataset_start")
     from .training_dataset import PoseTrainingDataset
 
     dataset = PoseTrainingDataset(args.batch, args.filtered, split="train")
@@ -421,7 +454,7 @@ def main(argv=None) -> None:
         "skipped_empty": len(dataset.skipped_empty),
         "skipped_short": len(dataset.skipped_short),
     }
-    print(json.dumps({"training_clips": counts}), flush=True)
+    log_stage("dataset_loaded", training_clips=counts)
     metadata = {
         **_input_identity(args.batch, args.filtered, args.model_dir),
         "objective": OBJECTIVE,
@@ -431,10 +464,14 @@ def main(argv=None) -> None:
         "training_clips": counts,
     }
 
+    log_stage("model_start")
     from .wan_controllable import ControllableWAN
 
     torch.manual_seed(args.seed)
-    model = ControllableWAN(str(args.model_dir), device=str(device), vae_device=str(device))
+    model = ControllableWAN(
+        str(args.model_dir), device=str(device), vae_device=str(device), on_stage=log_stage,
+    )
+    log_stage("model_loaded")
     if args.checkpoint_dir is not None:
         loader = make_batch_loader(dataset, args.seed)
     else:
@@ -445,8 +482,10 @@ def main(argv=None) -> None:
         seed=args.seed, checkpoint_dir=args.checkpoint_dir, save_every=args.save_every,
         resume=args.resume, run_metadata=metadata,
     )
+    log_stage("export_start")
     save_checkpoint(model, args.output, steps=args.steps, run_metadata=metadata)
     load_checkpoint(model, args.output, expected_run_metadata=metadata)
+    log_stage("export_verified", path=str(args.output))
     print(f"Saved and reloaded {args.output}", flush=True)
 
 

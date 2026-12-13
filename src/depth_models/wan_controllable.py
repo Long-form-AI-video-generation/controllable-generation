@@ -222,8 +222,8 @@ class ControllableWAN(nn.Module):
         print("   VAE loaded successfully")
         return vae
 
-    def _load_wan(self):
-        from safetensors.torch import load_file
+    def _build_wan(self):
+        """Construct the vendor model before choosing how to load its weights."""
         import json
 
         config_path = self.checkpoint_dir / 'config.json'
@@ -232,7 +232,7 @@ class ControllableWAN(nn.Module):
 
         print(f"     Model config: {model_config.get('num_layers', 32)} layers")
 
-        wan = WanModel(
+        return WanModel(
             model_type=model_config.get('model_type', 'ti2v'),
             patch_size=tuple(model_config.get('patch_size', [1, 2, 2])),
             text_len=model_config.get('text_len', 512),
@@ -250,6 +250,11 @@ class ControllableWAN(nn.Module):
             eps=model_config.get('eps', 1e-6),
         )
 
+    def _load_wan(self):
+        from safetensors.torch import load_file
+        import json
+
+        wan = self._build_wan()
         print("     Loading WAN weights from safetensors...")
         index_path = self.checkpoint_dir / 'diffusion_pytorch_model.safetensors.index.json'
         with open(index_path) as f:
@@ -268,7 +273,7 @@ class ControllableWAN(nn.Module):
         for param in wan.parameters():
             param.requires_grad = False
 
-        print(f"   WAN loaded ({model_config.get('num_layers', 32)} layers)")
+        print(f"   WAN loaded ({len(wan.blocks)} layers)")
         return wan
 
     def _load_text_encoder(self):

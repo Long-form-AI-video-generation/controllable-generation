@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+import json
+
 import torch
 import torch.nn.functional as F
 
@@ -20,6 +23,7 @@ class ControllableWAN(DepthControllableWAN):
     """WAN 2.2 with a checkpointed pose condition path."""
 
     _pose_available: torch.Tensor | None = None
+    _on_stage: Callable[[str], None] | None = None
 
     def __init__(
         self,
@@ -30,7 +34,9 @@ class ControllableWAN(DepthControllableWAN):
         vae_device: str | None = None,
         cfg_control_policy: str = CFG_CONTROL_POLICY,
         control_ratio_cap: float = 0.1,
+        on_stage: Callable[[str], None] | None = None,
     ) -> None:
+        self._on_stage = on_stage
         self.vae_device = torch.device(vae_device or device)
         # The inherited cached-text path uses this name separately from device.
         self.dit_device = torch.device(device)
@@ -54,9 +60,48 @@ class ControllableWAN(DepthControllableWAN):
             use_gradient_checkpointing=False,
         ).to(device)
         self._control_strength = 1.0
+        self._stage("adapter_loaded")
+        self._on_stage = None
+
+    def _stage(self, name: str) -> None:
+        if self._on_stage is not None:
+            self._on_stage(name)
+
+    def _load_wan(self):
+        """Keep only one checkpoint shard on the host and move WAN before T5."""
+        from safetensors.torch import load_file
+
+        self._stage("wan_start")
+        # Keep vendor initialization (including non-buffer rotary frequencies)
+        # and the same random draw order as the original CPU constructor.
+        wan = self._build_wan().to(device=self.device, dtype=torch.bfloat16)
+        self._stage("wan_initialized")
+        index = self.checkpoint_dir / "diffusion_pytorch_model.safetensors.index.json"
+        weight_map = json.loads(index.read_text())["weight_map"]
+        expected = set(wan.state_dict())
+        if set(weight_map) != expected:
+            raise ValueError("WAN checkpoint index keys differ from model weights")
+        for filename in sorted(set(weight_map.values())):
+            print(f"     Loading {filename}...", flush=True)
+            shard = load_file(str(self.checkpoint_dir / filename), device="cpu")
+            if set(shard) != {key for key, path in weight_map.items() if path == filename}:
+                raise ValueError(f"WAN shard keys differ from index for {filename}")
+            # Missing keys belong to other shards. PyTorch still checks tensor shapes.
+            wan.load_state_dict(shard, strict=False)
+            del shard
+        self._stage("wan_loaded")
+        return wan.requires_grad_(False).eval()
+
+    def _load_text_encoder(self):
+        self._stage("t5_start")
+        encoder = super()._load_text_encoder()
+        self._stage("t5_loaded")
+        self._stage("adapter_start")
+        return encoder
 
     def _load_vae(self):
         """Place the frozen TI2V VAE on the explicitly selected device."""
+        self._stage("vae_start")
         from wan.modules.vae2_2 import Wan2_2_VAE
 
         vae_path = self.checkpoint_dir / "Wan2.2_VAE.pth"
@@ -69,6 +114,7 @@ class ControllableWAN(DepthControllableWAN):
             device=self.vae_device,
         )
         vae.model.requires_grad_(False).eval()
+        self._stage("vae_loaded")
         return vae
 
     def encode_video(
