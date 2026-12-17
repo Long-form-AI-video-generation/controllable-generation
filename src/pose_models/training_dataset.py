@@ -22,9 +22,10 @@ class PoseTrainingDataset(Dataset):
     Replay outputs live under `filtered_root / video_id / shot_id` and are
     produced by `scripts.pose.filter_predictions --batch`. Selecting a clip here
     checks that it has a pose signal, without asserting annotation quality.
+    Pass a video ID to verify only that video's files after checking the batch plan.
     """
 
-    def __init__(self, batch_root, filtered_root, *, split="train"):
+    def __init__(self, batch_root, filtered_root, *, split="train", video_id=None):
         batch_root = Path(batch_root)
         filtered_root = Path(filtered_root)
         if split not in {"train", "val"}:
@@ -53,6 +54,8 @@ class PoseTrainingDataset(Dataset):
             }
             if set(planned) != expected or {vid for vid, _ in planned} != splits[split]:
                 raise ValueError("extraction batch does not cover the frozen training split")
+        if video_id is not None:
+            planned = [(vid, shot_id) for vid, shot_id in planned if vid == video_id]
 
         self.samples = []
         self.skipped_empty = []
