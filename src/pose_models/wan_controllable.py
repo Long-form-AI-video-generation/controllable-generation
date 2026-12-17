@@ -24,6 +24,7 @@ class ControllableWAN(DepthControllableWAN):
 
     _pose_available: torch.Tensor | None = None
     _on_stage: Callable[[str], None] | None = None
+    _caption_features: dict[str, torch.Tensor] | None = None
 
     def __init__(
         self,
@@ -35,8 +36,10 @@ class ControllableWAN(DepthControllableWAN):
         cfg_control_policy: str = CFG_CONTROL_POLICY,
         control_ratio_cap: float = 0.1,
         on_stage: Callable[[str], None] | None = None,
+        caption_features: dict[str, torch.Tensor] | None = None,
     ) -> None:
         self._on_stage = on_stage
+        self._caption_features = caption_features
         self.vae_device = torch.device(vae_device or device)
         # The inherited cached-text path uses this name separately from device.
         self.dit_device = torch.device(device)
@@ -93,6 +96,10 @@ class ControllableWAN(DepthControllableWAN):
         return wan.requires_grad_(False).eval()
 
     def _load_text_encoder(self):
+        if self._caption_features is not None:
+            self._stage("t5_using_cache")
+            self._stage("adapter_start")
+            return None, None
         self._stage("t5_start")
         encoder = super()._load_text_encoder()
         self._stage("t5_loaded")
@@ -149,9 +156,12 @@ class ControllableWAN(DepthControllableWAN):
         return video.to(self.device)
 
     def encode_text(self, prompts: list) -> list:
-        """Keep the frozen T5 on its configured CPU device for a single-GPU run."""
-        with torch.no_grad():
-            embeddings = self.text_encoder(prompts, device=self.t5_device)
+        """Apply the same WAN padding to cached and freshly encoded captions."""
+        if self._caption_features is not None:
+            embeddings = [self._caption_features[prompt] for prompt in prompts]
+        else:
+            with torch.no_grad():
+                embeddings = self.text_encoder(prompts, device=self.t5_device)
         return [
             F.pad(embedding, (0, 0, 0, max(0, 512 - embedding.shape[0])))
             .to(self.device, dtype=torch.float32)

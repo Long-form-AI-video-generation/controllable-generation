@@ -140,6 +140,11 @@ class PoseTrainingDataset(Dataset):
                 torch.from_numpy(indices), torch.from_numpy(pose_available),
             ))
 
+    @property
+    def captions(self):
+        """Eligible captions in sample order, without decoding video frames."""
+        return [sample[3] for sample in self.samples]
+
     def __len__(self):
         return len(self.samples)
 

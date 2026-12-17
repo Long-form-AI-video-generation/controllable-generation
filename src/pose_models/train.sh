@@ -15,7 +15,8 @@ Set POSE_BATCH, POSE_FILTERED, WAN_MODEL_DIR and optionally POSE_RUN_DIR
 instead of passing paths. Override training defaults with environment variables:
   STEPS=220  SAVE_EVERY=25  LEARNING_RATE=1e-4  SEED=41  DEVICE=cuda:0
 
-Rerun with the same inputs and run directory to resume the latest checkpoint.
+The launcher caches GPU-encoded training captions in RUN_DIR/captions before
+loading WAN. Rerun with the same inputs and directory to resume training.
 Choose a fresh directory for a new experiment. Closing the log view leaves
 training running while the server stays up.
 HELP
@@ -80,6 +81,7 @@ monitor() {
         --steps "${STEPS:-220}" --save-every "${SAVE_EVERY:-25}" \
         --learning-rate "${LEARNING_RATE:-1e-4}" --seed "${SEED:-41}" \
         --device "${DEVICE:-cuda:0}" --checkpoint-dir "$run/checkpoints" \
+        --caption-cache "$run/captions" \
         --output "$attempt/pose_adapter.pt" "${resume[@]}" &
     trainer=$!
     echo "Trainer PID: $trainer"

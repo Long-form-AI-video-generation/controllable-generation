@@ -141,8 +141,9 @@ def train(
     if not optimized or optimized != pose_parameters:
         raise ValueError("optimizer must contain precisely the pose adapter and injection parameters")
     # Some WAN components are held in vendor wrappers outside model.parameters().
-    for component in (model.wan, model.vae.model, model.text_encoder.model):
-        component.requires_grad_(False)
+    for component in (model.wan, model.vae.model, getattr(model.text_encoder, "model", None)):
+        if component is not None:
+            component.requires_grad_(False)
     if {id(param) for param in model.parameters() if param.requires_grad} != optimized:
         raise ValueError("unexpected trainable parameter set")
     model.train()
@@ -417,6 +418,8 @@ def main(argv=None) -> None:
     parser.add_argument("--learning-rate", default=1e-4, type=float)
     parser.add_argument("--seed", default=41, type=int)
     parser.add_argument("--device", default="cuda:0")
+    parser.add_argument("--caption-cache", type=Path,
+                        help="Precompute frozen T5 captions on the GPU and reuse this directory")
     parser.add_argument("--checkpoint-dir", type=Path, help="Dedicated directory for resumable training state")
     parser.add_argument("--save-every", type=int, default=25, help="Checkpoint interval in optimizer steps")
     parser.add_argument("--resume", type=Path, help="Explicit step checkpoint to continue from")
@@ -464,12 +467,21 @@ def main(argv=None) -> None:
         "training_clips": counts,
     }
 
-    log_stage("model_start")
     from .wan_controllable import ControllableWAN
 
+    caption_features = None
+    if args.caption_cache is not None:
+        from .caption_cache import prepare_captions
+
+        caption_features = prepare_captions(
+            dataset.captions, args.model_dir, args.caption_cache, device, log_stage,
+        )
+
+    log_stage("model_start")
     torch.manual_seed(args.seed)
     model = ControllableWAN(
         str(args.model_dir), device=str(device), vae_device=str(device), on_stage=log_stage,
+        caption_features=caption_features,
     )
     log_stage("model_loaded")
     if args.checkpoint_dir is not None:
