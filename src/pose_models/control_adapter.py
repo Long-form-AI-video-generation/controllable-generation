@@ -10,6 +10,26 @@ from .condition_encoder import PoseConditionEncoder
 
 
 POSE_CONTROL_KEY = "pose_encoded"
+INJECTION_LAYERS = (0, 4, 8, 12, 16, 20, 24, 28)
+
+
+def pose_checkpoint_metadata(injection_layers, cfg_control_policy, control_ratio_cap):
+    """Describe the saved adapter contract shared by training and inference."""
+    return {
+        "control_type": "pose",
+        "control_key": POSE_CONTROL_KEY,
+        "input_channels": 3,
+        "condition_encoder": "PoseConditionEncoder",
+        "condition_dim": 256,
+        "target_spatial": 16,
+        "injection_layers": list(injection_layers),
+        "cfg_control_policy": cfg_control_policy,
+        "control_ratio_cap": control_ratio_cap,
+        "frame_count_rule": "4n+1",
+        "video_input_range": [0.0, 1.0],
+        "vae_input_range": [-1.0, 1.0],
+        "pose_input_range": [0.0, 1.0],
+    }
 
 
 class PoseControlAdapter(nn.Module):

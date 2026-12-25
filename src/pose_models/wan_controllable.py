@@ -10,7 +10,7 @@ import torch.nn.functional as F
 
 from src.depth_models.wan_controllable import ControllableWAN as DepthControllableWAN
 
-from .control_adapter import PoseControlAdapter
+from .control_adapter import INJECTION_LAYERS, PoseControlAdapter, pose_checkpoint_metadata
 from .training_inputs import prepare_pose_video
 from src.pose_models.injection import (
     CFG_CONTROL_POLICY,
@@ -30,7 +30,7 @@ class ControllableWAN(DepthControllableWAN):
         self,
         checkpoint_dir: str,
         device: str = "cuda",
-        control_injection_layers: tuple[int, ...] = (0, 4, 8, 12, 16, 20, 24, 28),
+        control_injection_layers: tuple[int, ...] = INJECTION_LAYERS,
         *,
         vae_device: str | None = None,
         cfg_control_policy: str = CFG_CONTROL_POLICY,
@@ -257,18 +257,6 @@ class ControllableWAN(DepthControllableWAN):
         ]
 
     def checkpoint_metadata(self) -> dict[str, object]:
-        return {
-            "control_type": "pose",
-            "control_key": "pose_encoded",
-            "input_channels": 3,
-            "condition_encoder": "PoseConditionEncoder",
-            "condition_dim": 256,
-            "target_spatial": 16,
-            "injection_layers": list(self.control_injection_layers),
-            "cfg_control_policy": self.cfg_control_policy,
-            "control_ratio_cap": self.control_ratio_cap,
-            "frame_count_rule": "4n+1",
-            "video_input_range": [0.0, 1.0],
-            "vae_input_range": [-1.0, 1.0],
-            "pose_input_range": [0.0, 1.0],
-        }
+        return pose_checkpoint_metadata(
+            self.control_injection_layers, self.cfg_control_policy, self.control_ratio_cap,
+        )
